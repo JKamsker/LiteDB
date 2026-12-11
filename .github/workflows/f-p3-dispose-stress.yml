@@ -1,0 +1,45 @@
+# STRESS-ONLY scratch workflow for step f-p3-dispose (fork only, never merged).
+name: f-p3-dispose stress
+on:
+  push:
+    branches: [stress/f-p3-dispose]
+  workflow_dispatch:
+
+jobs:
+  stress:
+    name: Stress ${{ matrix.framework }} shard ${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net8.0, net10.0]
+        shard: [1, 2, 3, 4, 5]
+    env:
+      ITERATIONS: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f ${{ matrix.framework }} -p:TestingEnabled=true -p:GitVersionEnabled=false
+      - name: Loop the round-1 tests
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD "stress-out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $filter = '(FullyQualifiedName~SharedOneFileDisposeCompletion_Tests&FullyQualifiedName!~Past_its_bound)|FullyQualifiedName~SharedDisposeCompletion_Tests|FullyQualifiedName~SharedOneFileSlotClaim_Tests|FullyQualifiedName~Dead_multigeneration_reader_slot_is_reused'
+          $failed = 0
+          for ($i = 1; $i -le [int]$env:ITERATIONS; $i++) {
+            dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f ${{ matrix.framework }} --no-build -p:TestingEnabled=true -p:GitVersionEnabled=false --settings tests.runsettings --filter $filter --logger "trx;LogFileName=iter-$i.trx" --results-directory $out --logger "console;verbosity=normal" *>> (Join-Path $out "console.log")
+            if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::warning::iteration $i failed (exit $LASTEXITCODE)" }
+          }
+          "failed iterations: $failed of $env:ITERATIONS" | Tee-Object -Append (Join-Path $out "summary.txt")
+          if ($failed -ne 0) { exit 1 }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-${{ matrix.framework }}-${{ matrix.shard }}
+          path: stress-out
