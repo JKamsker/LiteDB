@@ -1,0 +1,52 @@
+# STRESS-ONLY scratch workflow for step f-dec6 (fork only, never merged).
+name: f-dec6 stress
+on:
+  push:
+    branches: [stress/f-dec6]
+  workflow_dispatch:
+
+jobs:
+  stress:
+    name: Stress ${{ matrix.framework }} shard ${{ matrix.shard }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net462, net481]
+        shard: [1, 2, 3, 4, 5]
+    env:
+      XUNIT_RUNNER_VERSION: 2.9.2
+      ITERATIONS: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - run: dotnet restore LiteDB.Tests/LiteDB.Tests.csproj /p:TestingEnabled=true
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj --configuration Release --framework ${{ matrix.framework }} --no-restore /p:TestingEnabled=true
+      - name: Loop the class
+        shell: pwsh
+        run: |
+          $framework = '${{ matrix.framework }}'
+          $runner = Join-Path $env:USERPROFILE ".nuget\packages\xunit.runner.console\$env:XUNIT_RUNNER_VERSION\tools\$framework\xunit.console.exe"
+          $assembly = "LiteDB.Tests\bin\Release\$framework\LiteDB.Tests.dll"
+          $out = Join-Path $PWD "stress-out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $env:LITEDB_WATCHDOG_LOG = Join-Path $out "watchdog.tsv"
+          $failed = 0
+          for ($i = 1; $i -le [int]$env:ITERATIONS; $i++) {
+            $classes = @('-class', 'LiteDB.Tests.Engine.SharedRetryWriterRelease_Tests')
+            if ($i -eq 1) { $classes += @('-class', 'LiteDB.Tests.Engine.SharedWriterWatchdog_Tests') }
+            & $runner $assembly -nologo -noshadow @classes -xml (Join-Path $out "iter-$i.xml") | Out-File -Append (Join-Path $out "console.log")
+            if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::warning::iteration $i failed (exit $LASTEXITCODE)" }
+          }
+          "failed iterations: $failed of $env:ITERATIONS" | Tee-Object -Append (Join-Path $out "summary.txt")
+          if ($failed -ne 0) { exit 1 }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-${{ matrix.framework }}-${{ matrix.shard }}
+          path: stress-out

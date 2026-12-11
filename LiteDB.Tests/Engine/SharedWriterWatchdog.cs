@@ -95,6 +95,7 @@ namespace LiteDB.Tests.Engine
                 }
                 outcome.Completed = verdict == null;
                 outcome.Elapsed = watchdog._clock.Elapsed;
+                watchdog.StressLog(outcome);
                 if (outcome.Completed) return outcome;
 
                 var evidence = new StringBuilder();
@@ -114,6 +115,22 @@ namespace LiteDB.Tests.Engine
                 SharedOwnershipEvents.CoreStage -= stage;
                 SharedOwnershipEvents.Releasing -= releasing;
             }
+        }
+
+        // STRESS-ONLY overlay (not part of the PR): one line per run for the fork stress loop.
+        private void StressLog(Outcome outcome)
+        {
+            var path = Environment.GetEnvironmentVariable("LITEDB_WATCHDOG_LOG");
+            if (string.IsNullOrEmpty(path)) return;
+            var caller = new StackTrace().GetFrames()
+                .Select(f => f.GetMethod())
+                .FirstOrDefault(m => m?.DeclaringType != null && m.DeclaringType.Name.EndsWith("_Tests") && m.Name != "OnThread");
+            string[] timeline;
+            lock (_sync) timeline = _timeline.ToArray();
+            var line = $"{DateTime.UtcNow:o}\t{caller?.DeclaringType.Name}.{caller?.Name}\tcompleted={outcome.Completed}\t" +
+                $"elapsedMs={outcome.Elapsed.TotalMilliseconds:F0}\tlongestGapMs={outcome.LongestGap.TotalMilliseconds:F0}\t" +
+                string.Join(" | ", timeline) + Environment.NewLine;
+            lock (typeof(SharedWriterWatchdog)) System.IO.File.AppendAllText(path, line);
         }
 
         private void OnStage(SharedEngine connection, LiteEngine core, string stage)
