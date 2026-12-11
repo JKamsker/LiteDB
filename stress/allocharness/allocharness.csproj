@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>$(StressFramework)</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>enable</ImplicitUsings><Optimize>true</Optimize></PropertyGroup>
+  <PropertyGroup><B>$(MSBuildThisFileDirectory)../../LiteDB.Tests/bin/Release/$(TargetFramework)/</B></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(B)LiteDB.Tests.dll" /><Reference Include="$(B)LiteDB.dll" /><Reference Include="$(B)FluentAssertions.dll" />
+    <Reference Include="$(B)xunit.assert.dll" /><Reference Include="$(B)xunit.core.dll" /><Reference Include="$(B)xunit.abstractions.dll" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,124 @@
+# STRESS-ONLY scratch workflow for step f-flakes (fork only, never merged).
+name: f-flakes stress
+on:
+  push:
+    branches: [stress/f-flakes]
+  workflow_dispatch:
+
+jobs:
+  allocation:
+    name: Allocation ${{ matrix.os }} ${{ matrix.framework }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        framework: [net8.0, net10.0]
+    env:
+      PROCESSES: 4
+      REPS: 500
+      VSTEST_RUNS: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f ${{ matrix.framework }} /p:TestingEnabled=true
+      - run: dotnet build stress/allocharness/allocharness.csproj -c Release -p:StressFramework=${{ matrix.framework }} -o stress-bin
+      - name: Old measurement vs fixed test beside allocating and JIT-compiling threads
+        shell: bash
+        run: |
+          mkdir -p stress-out
+          dotnet stress-bin/allocharness.dll sanity 0 | tee stress-out/sanity.txt
+          before=0; after=0
+          for p in $(seq 1 $PROCESSES); do
+            dotnet stress-bin/allocharness.dll load-diag $REPS > stress-out/before-$p.txt
+            dotnet stress-bin/allocharness.dll load $REPS > stress-out/after-$p.txt
+            b=$(grep -o 'failures=[0-9]*' stress-out/before-$p.txt | cut -d= -f2); a=$(grep -o 'failures=[0-9]*' stress-out/after-$p.txt | cut -d= -f2)
+            before=$((before+b)); after=$((after+a))
+          done
+          total=$((PROCESSES*REPS))
+          echo "old measurement: $before of $total windows reported allocations" | tee -a stress-out/summary.txt
+          echo "fixed test: $after of $total failed" | tee -a stress-out/summary.txt
+          echo "- old measurement: $before/$total, fixed test: $after/$total" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$after" -ne 0 ]; then exit 1; fi
+      - name: Fixed test class in fresh test hosts
+        shell: bash
+        run: |
+          failed=0
+          for i in $(seq 1 $VSTEST_RUNS); do
+            if ! dotnet vstest LiteDB.Tests/bin/Release/${{ matrix.framework }}/LiteDB.Tests.dll "/TestCaseFilter:FullyQualifiedName~SharedCoordinationPage_Tests" >> stress-out/vstest.log 2>&1; then
+              failed=$((failed+1)); echo "::warning::vstest run $i failed"
+            fi
+          done
+          echo "fresh test hosts: $failed of $VSTEST_RUNS failed" | tee -a stress-out/summary.txt
+          echo "- fresh test hosts: $failed/$VSTEST_RUNS failed" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -ne 0 ]; then exit 1; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allocation-${{ matrix.os }}-${{ matrix.framework }}
+          path: stress-out
+
+  repro:
+    name: Repro 3137 known bad ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04, windows-2022]
+    env:
+      RUNS: 60
+      ITER: 1000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - name: Pack the known-bad commit
+        shell: bash
+        run: |
+          git fetch -q origin +refs/heads/dev:refs/remotes/origin/dev || true
+          git fetch -q https://github.com/litedb-org/LiteDB.git +refs/pull/3137/head:refs/proof/pr-3137
+          python .github/scripts/regression_proof.py pack-known-bad --commit 5d3cc5c248b9fa40f6793783b70a9780ebedc773 --feed "$RUNNER_TEMP/kb"
+      - name: Build
+        shell: bash
+        run: |
+          feed="$RUNNER_TEMP/kb"
+          dotnet build LiteDB.ReproRunner/Repros/Issue_3137_TornPromotionJournal/Issue_3137_TornPromotionJournal.csproj -c Release -o repro-bin -p:RestoreAdditionalProjectSources="$feed"
+          dotnet build stress/kb-before/kb-before.csproj -c Release -o kb-before-bin -p:RestoreAdditionalProjectSources="$feed"
+          dotnet build stress/kb-after/kb-after.csproj -c Release -o kb-after-bin -p:RestoreAdditionalProjectSources="$feed"
+      - name: Fixed repro, known-bad half, fresh processes
+        shell: bash
+        run: |
+          mkdir -p stress-out
+          ok=0; bad=0
+          for i in $(seq 1 $RUNS); do
+            dotnet repro-bin/Issue_3137_TornPromotionJournal.dll > stress-out/run-$i.txt 2>&1; rc=$?
+            if [ $rc -eq 0 ] && grep -q "REPRODUCED:" stress-out/run-$i.txt; then ok=$((ok+1)); else bad=$((bad+1)); echo "::warning::run $i exit $rc"; fi
+          done
+          echo "known-bad half: $ok of $RUNS reproduced, $bad other" | tee -a stress-out/summary.txt
+          echo "- known-bad half: $ok/$RUNS reproduced" >> "$GITHUB_STEP_SUMMARY"
+          if [ $bad -ne 0 ]; then exit 1; fi
+      - name: Encrypted tear before and after, in-process iterations
+        shell: bash
+        run: |
+          echo "before (encrypted half, old repro):" | tee stress-out/before.txt
+          ITER=$ITER dotnet kb-before-bin/kb-before.dll | grep -v '^{' | tee -a stress-out/before.txt
+          echo "after (both halves, fixed repro):" | tee stress-out/after.txt
+          ITER=$ITER dotnet kb-after-bin/kb-after.dll | grep -v '^{' | tee -a stress-out/after.txt
+          cat stress-out/before.txt stress-out/after.txt | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "recovered\|ERR:" stress-out/after.txt; then exit 1; fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repro-${{ matrix.os }}
+          path: stress-out
