@@ -1,0 +1,42 @@
+name: watchdog-loop (temporary, fork only)
+on:
+  push:
+    branches: ['v6/wip-f-watchdog-flake-loop']
+jobs:
+  loop:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            8.0.x
+      - name: Build
+        run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net10.0 /p:TestingEnabled=true
+      - name: SharedWriterWatchdog_Tests x100 (4 parallel loops of 25)
+        shell: bash
+        run: |
+          mkdir -p loop
+          run_loop() {
+            for i in $(seq 1 25); do
+              if dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net10.0 --no-build \
+                   --filter "FullyQualifiedName~SharedWriterWatchdog_Tests" > loop/run-$1-$i.log 2>&1; then
+                echo "pass $1/$i"; rm loop/run-$1-$i.log
+              else
+                echo "FAIL $1/$i"; grep -E "\[FAIL\]|Passed!|Failed!" loop/run-$1-$i.log
+              fi
+            done
+          }
+          for p in 1 2 3 4; do run_loop $p & done
+          wait
+          fails=$(ls loop | wc -l)
+          echo "failed iterations: $fails of 100"
+          test "$fails" -eq 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: watchdog-loop-failures
+          path: loop
+          if-no-files-found: ignore
