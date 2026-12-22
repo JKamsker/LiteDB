@@ -47,6 +47,17 @@ namespace LiteDB.Engine
         /// </summary>
         private void SetSequence(Snapshot snapshot, BsonValue newId)
         {
+            // Common case first: the sequence exists, so no delegate has to capture anything.
+            var id = newId.AsInt64;
+            while (_sequences.TryGetValue(snapshot.CollectionName, out var current))
+            {
+                if (current >= id || _sequences.TryUpdate(snapshot.CollectionName, id, current)) return;
+            }
+            this.InitializeSequence(snapshot, newId);
+        }
+
+        private void InitializeSequence(Snapshot snapshot, BsonValue newId)
+        {
             _sequences.AddOrUpdate(snapshot.CollectionName, (s) =>
             {
                 var lastId = this.GetLastId(snapshot);

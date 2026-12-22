@@ -229,6 +229,8 @@ namespace LiteDB
         /// </summary>
         internal IEnumerable<BsonValue> GetIndexKeys(BsonDocument doc, Collation collation)
         {
+            // One key needs no iterator and no duplicate check.
+            if (this.IsScalar) return new[] { this.ExecuteScalar(doc, collation) };
             return this.Execute(doc, collation).Distinct();
         }
 

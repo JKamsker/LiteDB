@@ -174,7 +174,13 @@ namespace LiteDB.Engine
             return StringEncoding.UTF8.GetByteCount(name) + 1 + VectorIndexMetadata.GetLength();
         }
 
-        public IEnumerable<(CollectionIndex Index, VectorIndexMetadata Metadata)> GetVectorIndexes()
+        public IEnumerable<(CollectionIndex Index, VectorIndexMetadata Metadata)> GetVectorIndexes() =>
+            _vectorIndexes.Count == 0 ? Array.Empty<(CollectionIndex, VectorIndexMetadata)>() : this.EnumerateVectorIndexes();
+
+        /// <summary>Struct enumeration for per-document loops.</summary>
+        internal Dictionary<string, CollectionIndex>.ValueCollection Indexes => _indexes.Values;
+
+        private IEnumerable<(CollectionIndex Index, VectorIndexMetadata Metadata)> EnumerateVectorIndexes()
         {
             foreach (var pair in _vectorIndexes)
             {

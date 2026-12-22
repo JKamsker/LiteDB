@@ -213,6 +213,7 @@ namespace LiteDB
         #region LINQ expression translation
 
         private readonly LinqExpressionCache _linqExpressionCache = new LinqExpressionCache();
+        private readonly LinqExpressionCache _generatedExpressionCache = new LinqExpressionCache(true);
         internal int LinqExpressionCacheCount => _linqExpressionCache.Count;
 
         /// <summary>
@@ -255,6 +256,7 @@ namespace LiteDB
         {
             if (expression == null) throw new ArgumentNullException(nameof(expression));
 
+            if (expression is LambdaExpression lambda) return _generatedExpressionCache.Resolve(this, lambda, ensurePredicate);
             var visitor = new LinqExpressionTranslator(this, expression, useGeneratedMappers: true);
 
             return visitor.Resolve(ensurePredicate);

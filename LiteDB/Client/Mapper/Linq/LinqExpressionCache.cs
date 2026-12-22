@@ -11,15 +11,17 @@ namespace LiteDB
         // bound. Published buckets are immutable, and hits allocate no cache state.
         private readonly Entry[][] _buckets = new Entry[64][];
         private int _count;
+        private readonly bool _generated;
+        internal LinqExpressionCache(bool generated = false) => _generated = generated;
         internal int Count => Volatile.Read(ref _count);
 
         internal BsonExpression Resolve(BsonMapper mapper, LambdaExpression expression, bool predicate)
         {
 #if DEBUG || TESTING
-            if (!BsonExpression.CacheEnabled) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (!BsonExpression.CacheEnabled) return new LinqExpressionTranslator(mapper, expression, useGeneratedMappers: _generated).Resolve(predicate);
 #endif
 #if TESTING
-            if (BsonExpression.DisableCompilationCache) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (BsonExpression.DisableCompilationCache) return new LinqExpressionTranslator(mapper, expression, useGeneratedMappers: _generated).Resolve(predicate);
 #endif
             var shape = LinqQueryShape.Rent();
             try
@@ -32,7 +34,7 @@ namespace LiteDB
 
         private BsonExpression Resolve(BsonMapper mapper, LambdaExpression expression, bool predicate, LinqQueryShape shape)
         {
-            if (!shape.Supported) return new LinqExpressionTranslator(mapper, expression).Resolve(predicate);
+            if (!shape.Supported) return new LinqExpressionTranslator(mapper, expression, useGeneratedMappers: _generated).Resolve(predicate);
             var bucket = GetBucket(shape.Hash);
             var entries = Volatile.Read(ref _buckets[bucket]);
             if (entries != null)
@@ -40,14 +42,14 @@ namespace LiteDB
                 foreach (var cached in entries)
                 {
                     if (!cached.Matches(shape, mapper.EnumAsInteger, predicate)) continue;
-                    try { return cached.Bind(mapper, shape); }
+                    try { return cached.Bind(mapper, shape, _generated); }
                     catch (Exception exception)
                     {
                         throw new NotSupportedException($"Invalid BsonExpression when converted from Linq expression: {expression} - {exception.Message}", exception);
                     }
                 }
             }
-            var translator = new LinqExpressionTranslator(mapper, expression, true);
+            var translator = new LinqExpressionTranslator(mapper, expression, true, _generated);
             var result = translator.Resolve(predicate);
             var slots = new int[translator.Bindings.Count];
             for (var i = 0; i < slots.Length; i++)
@@ -134,7 +136,7 @@ namespace LiteDB
 
             [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
                 Justification = "BsonDocument bindings use SerializeGeneratedConstant; typed runtime queries enter through annotated BsonMapper LINQ APIs. Generated queries bypass this cache.")]
-            internal BsonExpression Bind(BsonMapper mapper, LinqQueryShape shape)
+            internal BsonExpression Bind(BsonMapper mapper, LinqQueryShape shape, bool generated)
             {
                 var parameters = new BsonDocument();
                 // Reevaluate each slot in translation order, including repeated slots;
@@ -143,7 +145,7 @@ namespace LiteDB
                 {
                     var value = _evaluators[i] == null ? LinqExpressionTranslator.Evaluate(shape.Expressions[_slots[i]]) :
                         _evaluators[i].Value(shape.Expressions);
-                    parameters[_names[i]] = value == null ? BsonValue.Null : value is BsonValue bson ? bson : value is string text ?
+                    parameters[_names[i]] = value == null ? BsonValue.Null : generated ? mapper.SerializeGeneratedConstant(value) : value is BsonValue bson ? bson : value is string text ?
                         new BsonValue(text) : shape.Expressions[0] is LambdaExpression lambda && lambda.Parameters[0].Type == typeof(BsonDocument) ?
                         mapper.SerializeGeneratedConstant(value) : mapper.Serialize(value.GetType(), value);
                 }

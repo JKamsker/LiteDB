@@ -162,15 +162,26 @@ namespace LiteDB.Engine
         /// <summary>
         /// Load all fields that must be deserialize from document.
         /// </summary>
+        private static readonly HashSet<string> _allFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static bool Consumed(IReadOnlyCollection<BsonExpression> consumed, BsonExpression term) => consumed.Contains(term);
+
         private void DefineQueryFields()
         {
+            // A select of the whole document decides the answer alone.
+            if (_query.Select.Fields.Contains("$"))
+            {
+                _queryPlan.Fields = _allFields;
+                return;
+            }
+
             // load only query fields (null return all document)
             var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // include all fields detected in all used expressions
             fields.AddRange(_query.Select.Fields);
-            fields.AddRange(_terms.SelectMany(x => x.Fields));
-            fields.AddRange(_query.Includes.SelectMany(x => x.Fields));
+            foreach (var term in _terms) fields.AddRange(term.Fields);
+            foreach (var include in _query.Includes) fields.AddRange(include.Fields);
             fields.AddRange(_query.GroupBy?.Fields);
             fields.AddRange(_query.Having?.Fields);
             if (_query.OrderBy.Count > 0)
@@ -249,7 +260,10 @@ namespace LiteDB.Engine
             }
 
             // fill filter using all expressions (remove selected term used in Index)
-            _queryPlan.Filters.AddRange(_terms.Where(x => x != selected && (consumed == null || !consumed.Contains(x))));
+            foreach (var term in _terms)
+            {
+                if (term != selected && (consumed == null || !Consumed(consumed, term))) _queryPlan.Filters.Add(term);
+            }
             if (_constantFalse) this.UseEmptyInput();
         }
 

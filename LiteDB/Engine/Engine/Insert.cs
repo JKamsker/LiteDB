@@ -76,8 +76,14 @@ namespace LiteDB.Engine
             IndexNode last = null;
 
             // for each index, insert new IndexNode
-            foreach (var index in snapshot.CollectionPage.GetCollectionIndexes().Where(x => x.IndexType == 0))
+            foreach (var index in snapshot.CollectionPage.Indexes)
             {
+                if (index.IndexType != 0) continue;
+                if (index.BsonExpr.IsScalar)
+                {
+                    last = indexer.AddNode(index, index.BsonExpr.ExecuteScalar(doc, _header.Pragmas.Collation), dataBlock, last);
+                    continue;
+                }
                 // for each index, get all keys (supports multi-key) - gets distinct values only
                 // if index are unique, get single key only
                 var keys = index.BsonExpr.GetIndexKeys(doc, _header.Pragmas.Collation);

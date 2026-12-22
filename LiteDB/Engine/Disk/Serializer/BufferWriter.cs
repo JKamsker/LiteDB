@@ -344,7 +344,16 @@ namespace LiteDB.Engine
 
             this.Write(bytesCount);
 
-            foreach (var el in value.GetElements())
+            // Same order as GetElements: _id first, then insertion order.
+            if (value.RawValue is Dictionary<string, BsonValue> fields)
+            {
+                if (fields.TryGetValue("_id", out var id)) this.WriteElement("_id", id);
+                foreach (var el in fields)
+                {
+                    if (!el.Key.Equals("_id", StringComparison.OrdinalIgnoreCase)) this.WriteElement(el.Key, el.Value);
+                }
+            }
+            else foreach (var el in value.GetElements())
             {
                 this.WriteElement(el.Key, el.Value);
             }
