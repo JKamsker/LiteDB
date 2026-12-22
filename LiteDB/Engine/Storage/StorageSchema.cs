@@ -55,6 +55,16 @@ namespace LiteDB.Engine
             return next == fields.Length;
         }
 
+        internal bool Matches(KeyValuePair<string, BsonValue>[] elements, int count)
+        {
+            var next = 0;
+            foreach (var field in Fields)
+            {
+                if (next < count && field == elements[next].Key) next++;
+            }
+            return next == count;
+        }
+
         internal static StorageSchema Read(BinaryReader reader)
         {
             var id = reader.ReadUInt32();

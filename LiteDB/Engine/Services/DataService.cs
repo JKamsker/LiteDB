@@ -26,9 +26,11 @@ namespace LiteDB.Engine
         }
 
         private Func<SchemaCatalog> _readSchemas;
+        internal Func<SchemaCatalog> ReadSchemas => _readSchemas ??= () => _snapshot.Schemas;
+        internal string CollectionName => _snapshot.CollectionName;
 
         internal Result<BsonDocument> ReadDocument(BufferReader reader, HashSet<string> fields, bool utcDate, PageAddress address) =>
-            DocumentStorageCodec.Read(reader, fields, _readSchemas ??= () => _snapshot.Schemas, utcDate, _snapshot.CollectionName, address);
+            DocumentStorageCodec.Read(reader, fields, this.ReadSchemas, utcDate, _snapshot.CollectionName, address);
 
         /// <summary>
         /// Insert BsonDocument into new data pages

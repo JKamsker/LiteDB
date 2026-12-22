@@ -12,6 +12,7 @@ namespace LiteDB.Engine
         internal sealed class WritePlan
         {
             internal BsonDocument Document { get; }
+            // Rented; returned by Write. A plan that fails before writing drops it to the GC.
             internal byte[] Payload { get; }
             internal int EncodedLength { get; }
 
@@ -31,15 +32,15 @@ namespace LiteDB.Engine
             {
                 using (var encoder = new CompactDocumentWriter(snapshot.Schemas, snapshot.ObserveShape))
                 {
-                    byte[] payload;
-                    try { payload = encoder.Encode(document); }
-                    catch (NotSupportedException) { payload = null; }
-                    catch (System.Text.EncoderFallbackException) { payload = null; }
-                    if (payload != null && payload.Length + 8 < length)
+                    int encoded;
+                    try { encoded = encoder.TryEncode(document); }
+                    catch (NotSupportedException) { encoded = 0; }
+                    catch (System.Text.EncoderFallbackException) { encoded = 0; }
+                    if (encoded != 0 && encoded + 8 < length)
                     {
                         snapshot.ObserveCompactResult(true);
                         snapshot.CommitSchemas(encoder.Pending);
-                        return new WritePlan(document, payload.Length, payload);
+                        return new WritePlan(document, encoded, encoder.DetachBuffer());
                     }
                     snapshot.ObserveCompactResult(false);
                 }
@@ -50,7 +51,11 @@ namespace LiteDB.Engine
         internal static void Write(WritePlan plan, BufferWriter writer)
         {
             if (plan.Payload == null) writer.WriteDocument(plan.Document, false);
-            else writer.Write(plan.Payload, 0, plan.Payload.Length);
+            else
+            {
+                writer.Write(plan.Payload, 0, plan.EncodedLength);
+                System.Buffers.ArrayPool<byte>.Shared.Return(plan.Payload, true);
+            }
         }
 
         internal static Result<BsonDocument> Read(BufferReader reader, HashSet<string> fields = null,
@@ -65,7 +70,7 @@ namespace LiteDB.Engine
                     throw new InvalidDataException("Invalid compact magic/version/flags.");
                 var length = reader.ReadInt32();
                 if (length < 16 || length > MAX_DOCUMENT_SIZE) throw new InvalidDataException("Invalid compact document length.");
-                decoder = new CompactDocumentReader(reader.ReadBytes(length - 10), catalog, utcDate);
+                decoder = new CompactDocumentReader(reader, length - 10, catalog, utcDate);
                 return decoder.Decode(fields);
             }
             catch (Exception ex) when (ex is InvalidDataException || ex is LiteException || ex is IOException || ex is ArgumentException || ex is InvalidOperationException || ex is InvalidCastException || ex is NullReferenceException || ex is IndexOutOfRangeException)
