@@ -201,10 +201,7 @@ namespace LiteDB.Engine
             ENSURE(counter++ < maxItemsCount, "Detected loop in data Read({0})", address);
 
             var dataPage = _snapshot.GetPage<DataPage>(address.PageID);
-            var block = dataPage.GetBlock(address.Index);
-
-            buffer = block.Buffer;
-            address = block.NextBlock;
+            buffer = dataPage.ReadPayload(address.Index, out address);
             return true;
         }
 

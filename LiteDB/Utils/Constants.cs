@@ -154,6 +154,21 @@ namespace LiteDB
         }
 
         [DebuggerHidden]
+        public static void ENSURE<T0>(bool conditional, string format, T0 arg0)
+        {
+            if (conditional == false) FailEnsure(format, arg0);
+        }
+
+        [DebuggerHidden]
+        public static void ENSURE<T0, T1>(bool conditional, string format, T0 arg0, T1 arg1)
+        {
+            if (conditional == false) FailEnsure(format, arg0, arg1);
+        }
+
+        [DebuggerHidden]
+        private static void FailEnsure(string format, params object[] args) => ENSURE(false, format, args);
+
+        [DebuggerHidden]
         public static void ENSURE(bool conditional, string format, params object[] args)
         {
             if (conditional == false)
