@@ -37,6 +37,14 @@ namespace LiteDB.Engine
             return new DataBlock(this, index, segment);
         }
 
+        /// <summary>Read a block's payload slice and successor without a DataBlock.</summary>
+        internal BufferSlice ReadPayload(byte index, out PageAddress next)
+        {
+            this.Locate(index, out var position, out var length);
+            next = this.ReadAddress(position + DataBlock.P_NEXT_BLOCK);
+            return this.Segment(position + DataBlock.P_BUFFER, length - DataBlock.P_BUFFER);
+        }
+
         /// <summary>
         /// Insert new DataBlock. Use extend to indicate document sequence (document are large than PAGE_SIZE)
         /// </summary>

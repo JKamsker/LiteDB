@@ -44,6 +44,28 @@ namespace LiteDB.Engine
             return node;
         }
 
+        /// <summary>Compare a stored key with a value, decoding only what the comparison needs.</summary>
+        internal int CompareKey(int nodePosition, int nodeLength, BsonValue value, Collation collation)
+        {
+            this.EnsurePageOwnership();
+            var offset = nodePosition + IndexNode.KeyOffset(_buffer.ReadByte(nodePosition + 1));
+            ExtendedLengthHelper.ReadLength(_buffer[offset], _buffer[offset + 1], out var type, out _);
+            var other = value.Type;
+            if (type == other)
+            {
+                switch (type)
+                {
+                    case BsonType.Int32: return _buffer.ReadInt32(offset + 1).CompareTo(value.AsInt32);
+                    case BsonType.Int64: return _buffer.ReadInt64(offset + 1).CompareTo(value.AsInt64);
+                    case BsonType.Double: return _buffer.ReadDouble(offset + 1).CompareTo(value.AsDouble);
+                    case BsonType.Guid: return _buffer.ReadGuid(offset + 1).CompareTo(value.AsGuid);
+                }
+            }
+            if (type == BsonType.MinValue || type == BsonType.MaxValue) return type.Order(other);
+            // Slice the node so container keys keep their segment bound.
+            return this.Segment(nodePosition, nodeLength).ReadIndexKey(offset - nodePosition).CompareTo(value, collation);
+        }
+
         /// <summary>
         /// Insert new IndexNode. After call this, "node" instance can't be changed
         /// </summary>
@@ -86,5 +108,10 @@ namespace LiteDB.Engine
 
             return freeBytes >= MAX_INDEX_LENGTH ? (byte)0 : (byte)1;
         }
+    }
+
+    internal static class BsonTypeOrder
+    {
+        internal static int Order(this BsonType left, BsonType right) => left < right ? -1 : left > right ? 1 : 0;
     }
 }
