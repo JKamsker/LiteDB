@@ -80,7 +80,26 @@ namespace LiteDB
         /// <summary>
         /// Fill this hashset with all fields used in root level of document (be used to partial deserialize) - "$" means all fields
         /// </summary>
-        public HashSet<string> Fields { get; internal set; }
+        public HashSet<string> Fields
+        {
+            get
+            {
+                // The set is public and mutable: a caller gets its own copy of a shared one.
+                if (_fieldsShared)
+                {
+                    _fields = new HashSet<string>(_fields, StringComparer.OrdinalIgnoreCase);
+                    _fieldsShared = false;
+                }
+                return _fields;
+            }
+            internal set { _fields = value; _fieldsShared = false; }
+        }
+
+        private HashSet<string> _fields;
+        private bool _fieldsShared;
+
+        /// <summary>Read-only use inside the library; never hand this set out or change it.</summary>
+        internal HashSet<string> UsedFields => _fields;
 
         /// <summary>
         /// Indicate if this expressions returns a single value or IEnumerable value

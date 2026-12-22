@@ -169,7 +169,7 @@ namespace LiteDB.Engine
         private void DefineQueryFields()
         {
             // A select of the whole document decides the answer alone.
-            if (_query.Select.Fields.Contains("$"))
+            if (_query.Select.UsedFields.Contains("$"))
             {
                 _queryPlan.Fields = _allFields;
                 return;
@@ -179,14 +179,14 @@ namespace LiteDB.Engine
             var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // include all fields detected in all used expressions
-            fields.AddRange(_query.Select.Fields);
-            foreach (var term in _terms) fields.AddRange(term.Fields);
-            foreach (var include in _query.Includes) fields.AddRange(include.Fields);
-            fields.AddRange(_query.GroupBy?.Fields);
-            fields.AddRange(_query.Having?.Fields);
+            fields.AddRange(_query.Select.UsedFields);
+            foreach (var term in _terms) fields.AddRange(term.UsedFields);
+            foreach (var include in _query.Includes) fields.AddRange(include.UsedFields);
+            fields.AddRange(_query.GroupBy?.UsedFields);
+            fields.AddRange(_query.Having?.UsedFields);
             if (_query.OrderBy.Count > 0)
             {
-                fields.AddRange(_query.OrderBy.SelectMany(x => x.Expression.Fields));
+                fields.AddRange(_query.OrderBy.SelectMany(x => x.Expression.UsedFields));
             }
 
             // if contains $, all fields must be deserialized
@@ -378,10 +378,10 @@ namespace LiteDB.Engine
             foreach(var include in _query.Includes)
             {
                 // includes always has one single field
-                var field = include.Fields.Single();
+                var field = include.UsedFields.Single();
 
                 // test if field are using in any filter or orderBy
-                var used = _queryPlan.Filters.Any(x => x.Fields.Contains(field)) ||
+                var used = _queryPlan.Filters.Any(x => x.UsedFields.Contains(field)) ||
                     (_queryPlan.OrderBy?.ContainsField(field) ?? false);
 
                 if (used)

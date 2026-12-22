@@ -23,13 +23,14 @@ namespace LiteDB
 
         private BsonExpression BindCore(BsonDocument parameters)
         {
+            _fieldsShared = true;
             return new BsonExpression
             {
                 Source = Source, Type = Type, IsImmutable = IsImmutable, IsVolatile = IsVolatile,
                 Parameters = parameters, Left = Left?.BindCore(parameters), Right = Right?.BindCore(parameters),
                 UseSource = UseSource, Expression = Expression, IsScalar = IsScalar, IsANY = IsANY,
                 RequiresExactSort = RequiresExactSort,
-                Fields = Fields,
+                _fields = _fields, _fieldsShared = true,
                 // Grouping fills these renamed @key parameters on the bound copy.
                 GroupKeyAliases = GroupKeyAliases == null ? null : new HashSet<string>(GroupKeyAliases, GroupKeyAliases.Comparer),
                 _funcScalar = _funcScalar, _funcEnumerable = _funcEnumerable
