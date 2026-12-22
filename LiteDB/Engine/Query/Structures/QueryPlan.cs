@@ -72,6 +72,8 @@ namespace LiteDB.Engine
         /// </summary>
         public Select Select { get; set; }
 
+        internal EntityMaterializer Materializer { get; set; }
+
         internal VectorScoreProjection VectorScore { get; set; }
 
         internal BorrowedPredicateEvaluator BorrowedFilter { get; set; }

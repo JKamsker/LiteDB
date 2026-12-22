@@ -30,6 +30,15 @@ namespace LiteDB.Engine
         /// </summary>
         public abstract IEnumerable<BsonDocument> Pipe(IEnumerable<IndexNode> nodes, QueryPlan query);
 
+        protected IEnumerable<BsonDocument> LoadEntities(IEnumerable<IndexNode> nodes, DatafileLookup lookup, EntityMaterializer materializer)
+        {
+            foreach (var node in nodes)
+            {
+                yield return lookup.Load(node, materializer);
+                _transaction.Safepoint();
+            }
+        }
+
         // load documents from document loader
         protected IEnumerable<BsonDocument> LoadDocument(IEnumerable<IndexNode> nodes)
         {

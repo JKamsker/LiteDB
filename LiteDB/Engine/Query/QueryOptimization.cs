@@ -36,7 +36,8 @@ namespace LiteDB.Engine
                 ForUpdate = query.ForUpdate,
                 Limit = query.Limit,
                 Offset = query.Offset,
-                VectorScore = query.VectorScore
+                VectorScore = query.VectorScore,
+                Materializer = query.Materializer
             };
         }
 

@@ -75,11 +75,12 @@ namespace LiteDB
             var options = _getExecutionOptions();
             if (id == null || id.IsNull) throw new ArgumentNullException(nameof(id));
 
-            var query = new Query { Limit = 1 };
+            var query = new Query { Limit = 1, Materializer = _map.Reader == null ? null : new EntityMaterializer<T>(_map, options) };
             query.Where.Add(BsonExpression.Create("_id = @0", id));
 
             using var reader = _engine.Query(_collection, query);
-            return reader.Read() ? _map.Deserialize(reader.Current.AsDocument, options) : default;
+            if (!reader.Read()) return default;
+            return reader.Current is EntityCarrier<T> carrier ? carrier.Entity : _map.Deserialize(reader.Current.AsDocument, options);
         }
 
         public bool Delete(BsonValue id)
@@ -425,7 +426,10 @@ namespace LiteDB
         {
             var options = _getExecutionOptions();
             if (query == null) throw new ArgumentNullException(nameof(query));
-            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true);
+            return new LiteQueryable<T>(_context, _collection, query, document => _map.Deserialize(document, options), true)
+            {
+                Materializer = _map.Reader == null ? null : () => new EntityMaterializer<T>(_map, options)
+            };
         }
 
         private BsonValue ExecuteExtreme(BsonExpression keySelector, int order)

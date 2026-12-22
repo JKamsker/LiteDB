@@ -31,7 +31,11 @@ namespace LiteDB.Engine
             var nodeSource = nodes;
             var borrowed = false;
             var datafile = _lookup as DatafileLookup;
-            var fullDocumentFilter = datafile != null && FullDocumentScanStrategy.CanUse(query);
+            var entities = query.Materializer != null && datafile != null && query.Fields.Count == 0 &&
+                ReferenceEquals(query.Select.Expression, BsonExpression.Root) && query.OrderBy == null &&
+                query.IncludeBefore.Count == 0 && query.IncludeAfter.Count == 0 && query.VectorScore == null &&
+                (query.Filters.Count == 0 || query.BorrowedFilter != null);
+            var fullDocumentFilter = !entities && datafile != null && FullDocumentScanStrategy.CanUse(query);
 
             // When the index already determines membership and ordering, skip
             // nodes before loading document payloads. Other plans must paginate
@@ -105,7 +109,7 @@ namespace LiteDB.Engine
                     if (query.Limit < int.MaxValue) nodeSource = nodeSource.Take(query.Limit);
                 }
 
-                source = fullDocumentFilter
+                source = entities ? this.LoadEntities(nodeSource, datafile, query.Materializer) : fullDocumentFilter
                     ? this.FilterFullDocuments(nodeSource, datafile, query.BorrowedFilter, query.Filters)
                     : this.LoadDocument(nodeSource);
 

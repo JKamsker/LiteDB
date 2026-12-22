@@ -27,6 +27,20 @@ namespace LiteDB.Engine
             return this.Load(node.DataBlock);
         }
 
+        /// <summary>Finish a row with the generated reader; the page reference ends with this call.</summary>
+        internal BsonDocument Load(IndexNode node, EntityMaterializer materializer)
+        {
+            var reader = _materializer;
+            if (reader == null) _materializer = reader = new BufferReader(_data, _utcDate);
+            reader.FieldNames ??= new BsonFieldNameCache();
+            try
+            {
+                reader.Reset(node.DataBlock);
+                return materializer.Read(reader, _data.ReadSchemas, _utcDate);
+            }
+            finally { reader.Dispose(); }
+        }
+
         public virtual BsonDocument Load(PageAddress rawId)
         {
             BorrowedQueryDiagnostics.Materialized();

@@ -80,7 +80,11 @@ namespace LiteDB.Engine
         private BsonValue ReadValue(int depth)
         {
             if (depth > 64) throw new InvalidDataException("Compact nesting limit.");
-            var type = (BsonType)CompactValue.ReadByte(_reader, _end);
+            return ReadValue((BsonType)CompactValue.ReadByte(_reader, _end), depth);
+        }
+
+        internal BsonValue ReadValue(BsonType type, int depth)
+        {
             switch (type)
             {
                 case BsonType.Document: return ReadDocument(depth);

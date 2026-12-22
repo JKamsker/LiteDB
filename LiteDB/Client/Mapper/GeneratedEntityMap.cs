@@ -37,6 +37,16 @@ namespace LiteDB
         /// Set for LiteDB's own models, whose maps fix every field name and therefore do not depend on naming
         /// conventions, member callbacks, or type registrations of the mapper they are registered with.
         /// </summary>
+        public GeneratedEntityMap(
+            Func<T, GeneratedExecutionOptions, BsonDocument> serialize,
+            Func<BsonDocument, GeneratedExecutionOptions, T> deserialize,
+            Func<GeneratedDocumentReader, GeneratedExecutionOptions, T> reader) : this(serialize, deserialize)
+        {
+            this.Reader = reader;
+        }
+
+        internal Func<GeneratedDocumentReader, GeneratedExecutionOptions, T> Reader { get; }
+
         internal bool IsConfigurationIndependent { get; set; }
 
         BsonDocument IGeneratedEntityMap.Serialize(object entity, GeneratedExecutionOptions options) =>

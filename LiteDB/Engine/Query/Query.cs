@@ -37,6 +37,7 @@ namespace LiteDB
 
         // Only this API-generated predicate may be evaluated with the vector index metric.
         internal BsonExpression VectorFilter { get; set; }
+        internal EntityMaterializer Materializer { get; set; }
         internal Engine.VectorScoreProjection VectorScore { get; set; }
 
         public string Into { get; set; }

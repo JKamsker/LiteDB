@@ -31,6 +31,11 @@ namespace LiteDB.Engine
                 return null;
             }
 
+            return ReadValue(reader, type, utcDate, containerDepth, containerEnd);
+        }
+
+        internal static BsonValue ReadValue(BufferReader reader, byte type, bool utcDate, int containerDepth, long containerEnd)
+        {
             if (type == 0x01) // Double
             {
                 return reader.ReadDouble();

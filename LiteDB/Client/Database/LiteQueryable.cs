@@ -18,6 +18,7 @@ namespace LiteDB
         protected readonly Query _query;
         private readonly Func<BsonDocument, T> _deserialize;
         private readonly bool _useGeneratedMappers;
+        internal Func<EntityMaterializer> Materializer { get; set; }
 
         protected ILiteEngine _engine => _context.Engine;
 
@@ -393,6 +394,11 @@ namespace LiteDB
         {
             if (_deserialize != null)
             {
+                if (this.Materializer != null)
+                {
+                    _query.Materializer = this.Materializer();
+                    return this.ToDocuments().Select(x => x is EntityCarrier<T> carrier ? carrier.Entity : _deserialize(x));
+                }
                 return this.ToDocuments().Select(_deserialize);
             }
 

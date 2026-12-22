@@ -15,7 +15,7 @@ internal static class GeneratedExecutionEmitter
         source.AppendLine();
         source.Append("        private static global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).Append("> CreateExecutionMap").Append(index).AppendLine("()");
         source.AppendLine("        {");
-        source.Append("            return new global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).Append(">(SerializeExecution").Append(index).Append(", DeserializeExecution").Append(index).AppendLine(");");
+        source.Append("            return new global::LiteDB.GeneratedEntityMap<").Append(model.TypeName).Append(">(SerializeExecution").Append(index).Append(", DeserializeExecution").Append(index).Append(", ReadExecution").Append(index).AppendLine(");");
         source.AppendLine("        }");
         source.AppendLine();
         source.Append("        private static global::LiteDB.BsonDocument SerializeExecution").Append(index).Append("(").Append(model.TypeName).AppendLine(" entity, global::LiteDB.GeneratedExecutionOptions options)");
@@ -42,6 +42,55 @@ internal static class GeneratedExecutionEmitter
 
         source.AppendLine("            return entity;");
         source.AppendLine("        }");
+        AppendReader(source, model, index);
+    }
+
+    private static void AppendReader(StringBuilder source, ModelDescriptor model, int index)
+    {
+        source.AppendLine();
+        source.Append("        private static readonly string[] ReadFields").Append(index).Append(" = new string[] { ");
+        foreach (var property in model.Properties) source.Append(SymbolDisplay.FormatLiteral(property.FieldName, true)).Append(", ");
+        source.AppendLine("};");
+        source.AppendLine();
+        source.Append("        private static ").Append(model.TypeName).Append(" ReadExecution").Append(index).AppendLine("(global::LiteDB.GeneratedDocumentReader reader, global::LiteDB.GeneratedExecutionOptions _)");
+        source.AppendLine("        {");
+        source.Append("            var entity = new ").Append(model.TypeName).AppendLine("();");
+        source.Append("            while (reader.ReadField(ReadFields").Append(index).AppendLine(", out var field))");
+        source.AppendLine("            {");
+        source.AppendLine("                switch (field)");
+        source.AppendLine("                {");
+        for (var i = 0; i < model.Properties.Count; i++)
+        {
+            var property = model.Properties[i];
+            var nullable = property.IsNullableScalar || IsReferenceScalar(property.ScalarKind) ||
+                property.Kind is PropertyKind.StringList or PropertyKind.StringArray or PropertyKind.DynamicDictionary;
+            source.Append("                    case ").Append(i).AppendLine(":");
+            source.Append("                        if (reader.IsNull) { reader.Skip(); ");
+            if (nullable) source.Append("entity.").Append(property.Identifier).Append(" = null!; ");
+            source.AppendLine("}");
+            source.Append("                        else entity.").Append(property.Identifier).Append(" = ").Append(GetReadExpression(property)).AppendLine(";");
+            source.AppendLine("                        break;");
+        }
+        source.AppendLine("                }");
+        source.AppendLine("            }");
+        source.AppendLine("            return entity;");
+        source.AppendLine("        }");
+    }
+
+    private static string GetReadExpression(PropertyDescriptor property)
+    {
+        if (property.Kind == PropertyKind.DynamicDictionary) return "DeserializeDynamicDictionary(reader.ReadValue())!";
+        if (property.Kind == PropertyKind.StringList) return "reader.ReadStringList()";
+        if (property.Kind == PropertyKind.StringArray) return "reader.ReadStringArray()";
+        if (property.ScalarKind is ScalarConversionKind.DateTimeOffset)
+            return "(global::System.DateTimeOffset)DeserializeDateTimeOffset(reader.ReadValue())";
+        return GetDeserializeExpression(property, "reader")
+            .Replace("reader.AsBinary", "reader.ReadValue().AsBinary")
+            .Replace("reader.AsObjectId", "reader.ReadValue().AsObjectId")
+            .Replace("reader.AsInt32", "reader.ReadInt32()").Replace("reader.AsInt64", "reader.ReadInt64()")
+            .Replace("reader.AsDouble", "reader.ReadDouble()").Replace("reader.AsDecimal", "reader.ReadDecimal()")
+            .Replace("reader.AsBoolean", "reader.ReadBoolean()").Replace("reader.AsString", "reader.ReadString()")
+            .Replace("reader.AsDateTime", "reader.ReadDateTime()").Replace("reader.AsGuid", "reader.ReadGuid()");
     }
 
     private static void AppendSerializeExecutionProperty(StringBuilder source, PropertyDescriptor property, string fieldLiteral)
