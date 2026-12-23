@@ -1,0 +1,14 @@
+{
+  "rounds": 7,
+  "base": "switches_off",
+  "cells": [["insert_1_collection", 1], ["insert_1_collection", 16], ["insert_16_collections", 16]],
+  "variants": {
+    "v5": {"program": "v5"},
+    "switches_off": {"program": "after"},
+    "timers": {"program": "after", "diag": "timers"},
+    "timers_chunked_verify": {"program": "after", "diag": "timers,batchverify"},
+    "chunked_verify": {"program": "after", "diag": "batchverify"},
+    "one_write": {"program": "after", "diag": "onewrite"},
+    "chunked_verify_one_write": {"program": "after", "diag": "batchverify,onewrite"}
+  }
+}
