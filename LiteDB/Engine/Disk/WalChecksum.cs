@@ -78,14 +78,14 @@ namespace LiteDB.Engine
             _reusable.Clear();
         }
 
-        internal Frame Prepare(BufferSlice page, BufferSlice metadata, long position)
+        internal Frame Prepare(BufferSlice page, BufferSlice metadata, long position, uint? precomputed = null)
         {
             page[BasePage.P_PAGE_FORMAT] = PageChecksum.Checksummed;
             metadata.Clear();
             metadata.Write(Magic, 0);
             Buffer.BlockCopy(Salt, 0, metadata.Array, metadata.Offset + 8, Salt.Length);
             metadata.Write(position, 24);
-            var pageCrc = Crc32C.Update(uint.MaxValue, page.Array, page.Offset, PAGE_SIZE);
+            var pageCrc = precomputed ?? Crc32C.Update(uint.MaxValue, page.Array, page.Offset, PAGE_SIZE);
             var contribution = Contribution(pageCrc, metadata, position);
             _transactions.TryGetValue(page.ReadUInt32(BasePage.P_TRANSACTION_ID), out var summary);
             if (_reusable.TryGetValue(position, out var previous)) summary.Digest ^= previous;

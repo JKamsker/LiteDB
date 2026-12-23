@@ -63,7 +63,10 @@ namespace LiteDB.Engine
             try
             {
                 var timeout = TransactionWaitBudget.Timeout(_getTimeout());
-                if (_transaction.TryEnterReadLock(timeout, owner) == false)
+                var t = Diag.Now();
+                var entered = _transaction.TryEnterReadLock(timeout, owner);
+                Diag.Add(Diag.P.GateWait, t);
+                if (entered == false)
                     throw LiteException.LockTimeout("transaction", timeout);
             }
             catch (ObjectDisposedException) when (!TransactionBeginScope.Token.IsCancellationRequested)
@@ -97,7 +100,10 @@ namespace LiteDB.Engine
             var collection = _collections.GetOrAdd(collectionName, (s) => new CollectionLock());
 
             var timeout = TransactionWaitBudget.Timeout(_getTimeout());
-            if (collection.TryEnter(owner, timeout) == false) throw LiteException.LockTimeout("write", collectionName, timeout);
+            var t = Diag.Now();
+            var entered = collection.TryEnter(owner, timeout);
+            Diag.Add(Diag.P.CollectionWait, t);
+            if (entered == false) throw LiteException.LockTimeout("write", collectionName, timeout);
         }
 
         /// <summary>

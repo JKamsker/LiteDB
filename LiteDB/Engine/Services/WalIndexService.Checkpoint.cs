@@ -35,7 +35,9 @@ namespace LiteDB.Engine
 
         internal int PinSnapshot(TransactionPages write = null)
         {
+            var t = Diag.Now();
             _indexLock.EnterWriteLock();
+            Diag.Add(Diag.P.PinWait, t);
             try
             {
                 var version = write != null ? _currentReadVersion : Math.Min(_currentReadVersion, _disk.CommitReadVersionLimit);
@@ -52,7 +54,9 @@ namespace LiteDB.Engine
 
         internal void UnpinSnapshot(int version)
         {
+            var t = Diag.Now();
             _indexLock.EnterWriteLock();
+            Diag.Add(Diag.P.UnpinWait, t);
             try
             {
                 if (--_snapshots[version] == 0) _snapshots.Remove(version);
@@ -177,7 +181,9 @@ namespace LiteDB.Engine
             var costed = peers && rationed && wait;
             var started = costed ? _backoff.Now() : 0;
             var outcome = "refused:local-transaction";
+            var t = Diag.Now();
             var exclusive = _locker.TryEnterExclusive(out var mustExit, waitForReaders: wait, milliseconds: wait ? readerWait : NO_WAIT_MILLISECONDS);
+            Diag.Add(Diag.P.CheckpointGate, t);
             // Partial work under readers costs a WAL scan and several syncs.
             // A commit only pays for it on the same back-off as the waiting attempt.
             if (!exclusive && !wait)
@@ -221,11 +227,13 @@ namespace LiteDB.Engine
                         mapped.WalHeld(_disk.GetFileLength(FileOrigin.Log), this.CheckpointThreshold(), shared.Min());
                 }
                 _disk.CheckpointStage("before-commit-lock");
+                t = Diag.Now();
                 System.Threading.Monitor.Enter(commitLock, ref commitEntered);
                 _disk.CheckpointStage("before-index-lock");
                 _indexLock.EnterWriteLock();
                 indexEntered = true;
                 System.Threading.Monitor.Enter(_disk.WalWriterLock, ref writerEntered);
+                Diag.Add(Diag.P.CheckpointLocks, t);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
                 var live = this.LiveVersions(shared);
@@ -254,7 +262,9 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                 if (!reclaim) Reachability.Sometimes("maintenance:checkpoint-during-active-readers");
 #endif
+                t = Diag.Now();
                 var verifiedBody = this.ValidateCheckpoint();
+                Diag.Add(Diag.P.CheckpointVerify, t);
 
                 var pages = new List<PagePosition>();
                 foreach (var entry in _index)
@@ -275,8 +285,12 @@ namespace LiteDB.Engine
                 // Two- and one-sync modes publish the next salt with the data (docs/checkpoint-modes.md).
                 var syncs = _disk.CheckpointSyncsFor(reclaim && !drain, retirement);
                 // Retirement appends witness records, invalidating the earlier byte hash.
+                t = Diag.Now();
                 _disk.SyncLogBeforeCheckpoint(retirement == null ? verifiedBody : null, syncs);
+                Diag.Add(Diag.P.CheckpointLogSync, t);
+                t = Diag.Now();
                 _disk.WriteDataDisk(_disk.ReadCheckpointPages(pages), publishGeneration: syncs != 4);
+                Diag.Add(Diag.P.CheckpointCopy, t); // includes CheckpointDataSync
                 _backfillVersion = target;
 
                 if (reclaim && peers)
@@ -305,8 +319,11 @@ namespace LiteDB.Engine
                     _disk.ClearSchemaCache();
                     _disk.Cache.Clear();
                     _disk.CheckpointStage("before-reclaim");
+                    t = Diag.Now();
                     if (syncs == 4) _disk.RotateWalSalt();
                     else _disk.AdvanceWalGeneration();
+                    Diag.Add(Diag.P.CheckpointHeaderSync, t);
+                    t = Diag.Now();
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("checkpoint-before-clear");
 #endif
@@ -314,6 +331,7 @@ namespace LiteDB.Engine
 #if DEBUG || TESTING
                     _disk.TestCrashPoint("checkpoint-after-clear");
 #endif
+                    Diag.Add(Diag.P.CheckpointTruncate, t);
                     _disk.CheckpointStage("after-reclaim");
                     _confirmationPositions.Clear();
                     _confirmTransactions.Clear();

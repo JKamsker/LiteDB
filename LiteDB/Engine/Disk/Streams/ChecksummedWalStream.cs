@@ -87,12 +87,25 @@ namespace LiteDB.Engine
                 return;
             }
             CheckPage(count);
+            var t = Diag.Now();
             Buffer.BlockCopy(buffer, offset, _frame, 0, PAGE_SIZE);
-            var frame = _checksum.Prepare(_page, _metadata, _position);
+            Diag.Add(Diag.P.FrameCopy, t);
+            t = Diag.Now();
+            var frame = _checksum.Prepare(_page, _metadata, _position, Precomputed);
+            Diag.Add(Diag.P.Checksum, t);
             var physical = _position / PAGE_SIZE * WalChecksum.FrameSize;
-            _stream.Position = physical;
-            _allocation.Reserve(_stream, physical + WalChecksum.FrameSize);
-            WriteFrame(WalChecksum.FrameSize);
+            if (Batching)
+            {
+                Append(physical, WalChecksum.FrameSize);
+            }
+            else
+            {
+                _stream.Position = physical;
+                t = Diag.Now();
+                _allocation.Reserve(_stream, physical + WalChecksum.FrameSize);
+                Diag.Add(Diag.P.Reserve, t);
+                WriteFrame(WalChecksum.FrameSize);
+            }
             _checksum.Accept(_page, _position, frame);
             _position += PAGE_SIZE;
         }
@@ -123,29 +136,79 @@ namespace LiteDB.Engine
                 Array.Resize(ref _frame, 2 * PAGE_SIZE);
                 SetFrameSlices();
             }
+            var t = Diag.Now();
             Buffer.BlockCopy(buffer, offset, _frame, 0, PAGE_SIZE);
-            var frame = _checksum.Prepare(_page, _metadata, _position);
+            Diag.Add(Diag.P.FrameCopy, t);
+            t = Diag.Now();
+            var frame = _checksum.Prepare(_page, _metadata, _position, Precomputed);
+            Diag.Add(Diag.P.Checksum, t);
             Array.Clear(_frame, WalChecksum.FrameSize, count - WalChecksum.FrameSize);
-            _stream.Position = physical;
-            _allocation.Reserve(_stream, aligned);
-            WriteFrame(count);
+            if (Batching)
+            {
+                Append(physical, count);
+                WriteBatch();
+            }
+            else
+            {
+                _stream.Position = physical;
+                t = Diag.Now();
+                _allocation.Reserve(_stream, aligned);
+                Diag.Add(Diag.P.Reserve, t);
+                WriteFrame(count);
+            }
             _checksum.Accept(_page, _position, frame);
             _position += PAGE_SIZE;
         }
 
+        // Diagnosis: the frames of one batch in one write.
+        internal bool Batching;
+        internal uint? Precomputed;
+        private byte[] _batch;
+        private int _batched;
+        private long _batchStart;
+
+        private void Append(long physical, int count)
+        {
+            _batch ??= new byte[32 * WalChecksum.FrameSize];
+            if (_batched > 0 && (_batchStart + _batched != physical || _batched + count > _batch.Length)) WriteBatch();
+            if (_batched == 0) _batchStart = physical;
+            Buffer.BlockCopy(_frame, 0, _batch, _batched, count);
+            _batched += count;
+        }
+
+        internal void WriteBatch()
+        {
+            if (_batched == 0) return;
+            var frame = _frame;
+            var count = _batched;
+            _batched = 0;
+            _stream.Position = _batchStart;
+            var t = Diag.Now();
+            _allocation.Reserve(_stream, _batchStart + count);
+            Diag.Add(Diag.P.Reserve, t);
+            _frame = _batch;
+            try { WriteFrame(count); }
+            finally { _frame = frame; }
+        }
+
         private void WriteFrame(int count)
         {
+            var t = Diag.Now();
 #if NET8_0_OR_GREATER
             if (_useNativeFileWrite && _stream.GetType() == typeof(FileStream) && ((FileStream)_stream).IsAsync &&
                 System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
                     System.Runtime.InteropServices.OSPlatform.Windows))
             {
                 (_fileWrite ??= new WalFileWrite((FileStream)_stream)).Write(_frame, 0, count);
+                Diag.Add(Diag.P.Write, t);
                 return;
             }
 #endif
             _stream.Write(_frame, 0, count);
+            Diag.Add(Diag.P.Write, t);
+            t = Diag.Now();
             _writeback.Written(_stream, count);
+            Diag.Add(Diag.P.Hint, t);
         }
 
         private void SetFrameSlices()
@@ -173,6 +236,7 @@ namespace LiteDB.Engine
         {
             if (_checksum.Enabled && value % PAGE_SIZE != 0) throw new ArgumentException("WAL length must be page aligned.");
             var length = _checksum.Enabled ? checked(value / PAGE_SIZE * WalChecksum.FrameSize) : value;
+            _batched = 0; Batching = false;
             _stream.SetLength(_checksum.Enabled ? WalPadding.AlignedLength(length) : length);
             _allocation.Reset();
             // CryptoStream can forward an empty final write on dispose. Do not
@@ -189,8 +253,8 @@ namespace LiteDB.Engine
                 WalPadding.Pad(_stream, Length / PAGE_SIZE * WalChecksum.FrameSize);
         }
 
-        public override void Flush() { Pad(); _stream.Flush(); }
-        internal void FlushToDisk() { Pad(); _stream.FlushToDisk(); }
+        public override void Flush() { WriteBatch(); Batching = false; Pad(); _stream.Flush(); }
+        internal void FlushToDisk() { WriteBatch(); Batching = false; Pad(); _stream.FlushToDisk(); }
         protected override void Dispose(bool disposing)
         {
             if (disposing)

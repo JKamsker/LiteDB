@@ -348,7 +348,9 @@ namespace LiteDB.Engine
                 else this.WriteDataPages(stream, pages);
 
                 this.CrashPoint("checkpoint-before-data-flush");
+                var t = Diag.Now();
                 stream.FlushToDisk();
+                Diag.Add(Diag.P.CheckpointDataSync, t);
                 this.CrashPoint("checkpoint-after-data-flush");
                 this.CheckpointStage("data-flushed");
             }

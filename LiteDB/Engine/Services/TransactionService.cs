@@ -209,6 +209,22 @@ namespace LiteDB.Engine
         /// <summary>
         /// Persist all dirty in-memory pages (in all snapshots) and clear local pages list (even clean pages)
         /// </summary>
+        private void PreparePages()
+        {
+            var t = Diag.Now();
+            var pages = _snapshots.Values.Where(x => x.Mode == LockMode.Write)
+                .SelectMany(x => x.GetWritablePages(true, true));
+            foreach (var page in pages.IsLast())
+            {
+                page.Item.TransactionID = this.TransactionID;
+                if (page.IsLast) page.Item.IsConfirmed = _transPages.HeaderChanged == false;
+                var buffer = page.Item.UpdateBuffer();
+                buffer.Write(PageChecksum.Checksummed, BasePage.P_PAGE_FORMAT);
+                buffer.PreparedCrc = Crc32C.Update(uint.MaxValue, buffer.Array, buffer.Offset, PAGE_SIZE);
+            }
+            Diag.Add(Diag.P.PreCrc, t);
+        }
+
         private int PersistDirtyPages(bool commit)
         {
             var dirty = 0;
@@ -253,7 +269,12 @@ namespace LiteDB.Engine
                         deletedTailLinked = true;
                     }
 
-                    page.Item.UpdateBuffer();
+                    // Diagnosis: a prepared page is final unless the header lock changed its link.
+                    if (page.Item.Buffer.PreparedCrc == null || (_transPages.LastDeletedPageID == page.Item.PageID && commit))
+                    {
+                        page.Item.Buffer.PreparedCrc = null;
+                        page.Item.UpdateBuffer();
+                    }
 
                     // Disk owns each yielded buffer, including failed writes.
                     // Cleanup must skip it even if the frame has been recycled.
@@ -333,10 +354,12 @@ namespace LiteDB.Engine
 
             // now, discard all clean pages (because those pages are writable and must be readable)
             // from write snapshots
+            var clean = Diag.Now();
             _disk.DiscardCleanPages(_snapshots.Values
                     .Where(x => x.Mode == LockMode.Write)
                     .SelectMany(x => x.GetWritablePages(false, commit))
                     .Select(x => x.TakeBuffer()));
+            Diag.Add(Diag.P.CleanPages, clean);
 
             return count;
         }
@@ -354,8 +377,12 @@ namespace LiteDB.Engine
             if ((_mode == LockMode.Write || _transPages.HeaderChanged) &&
                 !(_disk.CommitGroup?.TryCommit(this, _header) ?? false))
             {
+                if (Diag.PreCrc) this.PreparePages();
+                var wait = Diag.Now();
                 lock (_header)
                 {
+                    Diag.Add(Diag.P.HeaderWait, wait);
+                    wait = Diag.Now();
                     // Header callbacks republish the collection map, so only those commits keep new
                     // snapshots out until the WAL index confirms them. No other commit may make
                     // readers wait for the durable log flush.
@@ -364,10 +391,13 @@ namespace LiteDB.Engine
                         lock (_header.PublicationLock) this.PersistAndConfirm();
                     }
                     else this.PersistAndConfirm();
+                    Diag.Add(Diag.P.HeaderHeld, wait);
                 }
             }
 
+            var release = Diag.Now();
             this.ReleaseCommitSnapshots();
+            Diag.Add(Diag.P.ReleaseSnapshots, release);
             if (_transPages.CommitTicket != 0)
             {
 #if DEBUG || TESTING

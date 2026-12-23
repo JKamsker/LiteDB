@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using static LiteDB.Constants;
 
@@ -32,6 +32,7 @@ namespace LiteDB.Engine
         /// </summary>
         public FileOrigin Origin;
         internal WalChecksum.Frame WalFrame;
+        internal uint? PreparedCrc; // Diagnosis
 
         /// <summary>
         /// Get/Set how many read-share threads are using this page. -1 means 1 thread are using as writable

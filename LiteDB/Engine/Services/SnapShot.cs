@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -91,8 +91,10 @@ namespace LiteDB.Engine
             try
             {
                 uint collectionPageID;
+                var t = Diag.Now();
                 lock (_header.PublicationLock)
                 {
+                    Diag.Add(Diag.P.PublicationWait, t);
                     // Collection identity and WAL visibility must describe the same committed
                     // state. A commit that changes the map holds this lock through confirmation.
                     _readVersion = _walIndex.PinSnapshot(mode == LockMode.Write ? _transPages : null);
@@ -377,8 +379,11 @@ namespace LiteDB.Engine
             PageBuffer buffer = null;
 
             // lock header instance to get new page
+            var t = Diag.Now();
             lock (_header)
             {
+                Diag.Add(Diag.P.NewPageWait, t);
+                t = Diag.Now();
                 // Reserve privately. Header publication supplies empty recovery images
                 // for other owners while excluding them from live allocation.
 
@@ -408,6 +413,7 @@ namespace LiteDB.Engine
 
                 // retain a list of created pages to, in a rollback situation, back pages to empty list
                 _header.Allocations.Reserve(_transPages, pageID);
+                Diag.Add(Diag.P.NewPageHeld, t);
             }
 
             var page = BasePage.CreatePage<T>(buffer, pageID);

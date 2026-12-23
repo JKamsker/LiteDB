@@ -50,8 +50,12 @@ namespace LiteDB.Engine
             var ownsFailure = false;
 
             // do a global write lock - only 1 thread can write on disk at time
+            var t = Diag.Now();
             lock (stream)
             {
+                Diag.Add(Diag.P.WriterWait, t);
+                var held = Diag.Now();
+                try {
                 _state.Validate();
                 // Track plain-file extents for internal cache-only transactions.
                 // Wrappers and arbitrary producers keep their per-frame I/O probes.
@@ -66,7 +70,10 @@ namespace LiteDB.Engine
                 {
                     using (var iterator = pages.GetEnumerator())
                     {
+                        var produce = Diag.Now();
                         if (!iterator.MoveNext()) return 0;
+                        Diag.Add(Diag.P.Produce, produce);
+                        if (Diag.OneWrite && trackLength) ((ChecksummedWalStream)stream).Batching = true;
 
                         var transactionAnchored = transactionPages != null && transactionPages.Count > 0;
                         var rebase = !ChecksumsEnabled && transactionState != null &&
@@ -130,7 +137,7 @@ namespace LiteDB.Engine
 
                                 first = false;
                             }
-                            while (iterator.MoveNext());
+                            while (Next(iterator));
 
                             if (delayedConfirmation != null)
                             {
@@ -181,7 +188,9 @@ namespace LiteDB.Engine
                     try
                     {
                         this.CrashPoint("wal-before-durable-flush");
+                        var flush = Diag.Now();
                         this.FlushConfirmedLog(stream);
+                        Diag.Add(Diag.P.Flush, flush);
                         this.CrashPoint("wal-after-durable-flush");
                         // After unsupported device sync stopped new grouped appends, an earlier
                         // ticket can still be pending and keep readers capped below this commit's
@@ -219,6 +228,7 @@ namespace LiteDB.Engine
                         ownsFailure = _state.BeginStop(flushFailure);
                     }
                 }
+                } finally { Diag.Add(Diag.P.WriterHeld, held); }
             }
 
             if (flushFailure != null)
@@ -246,6 +256,14 @@ namespace LiteDB.Engine
             return count;
         }
 
+        private static bool Next(IEnumerator<PageBuffer> pages)
+        {
+            var t = Diag.Now();
+            var result = pages.MoveNext();
+            Diag.Add(Diag.P.Produce, t);
+            return result;
+        }
+
         private void WriteLogPage(Stream stream, PageBuffer page, Action<uint, long> written,
             IReadOnlyDictionary<uint, PagePosition> transactionPages, ref bool transactionAnchored,
             bool forceAppend, ref int count, ref bool hasConfirmation, ref bool reusePublished,
@@ -266,7 +284,10 @@ namespace LiteDB.Engine
                 // Keep any failure terminal until all preparation has returned, even if a
                 // caller stream reports it with a non-I/O exception.
                 uncertain = true;
+                var part = Diag.Now();
                 previousStreamLength = batchLength ?? stream.Length;
+                Diag.Add(Diag.P.StreamLength, part);
+                part = Diag.Now();
                 var pageID = page.ReadUInt32(BasePage.P_PAGE_ID);
                 var isConfirmed = page.ReadBool(BasePage.P_IS_CONFIRMED);
 
@@ -293,6 +314,7 @@ namespace LiteDB.Engine
                 // Invalidate before the first destructive write in this locked batch.
                 // Cached snapshots cannot be installed while Shared ownership is held.
                 if (page.Position < previousStreamLength.Value) this.PublishWalReuse(ref reusePublished);
+                Diag.Add(Diag.P.Allocate, part);
                 this.RecordLogPosition(pageID, page.Position);
                 this.RecordLogTransactionID(page.ReadUInt32(BasePage.P_TRANSACTION_ID));
                 page.Origin = FileOrigin.Log;
@@ -315,6 +337,8 @@ namespace LiteDB.Engine
                 var checksummed = stream as ChecksummedWalStream;
                 var coalesce = isConfirmed && !overwrite && !_logMayBuffer &&
                     checksummed != null && checksummed.RawStream.GetType() == typeof(FileStream);
+                if (checksummed != null) checksummed.Precomputed = page.PreparedCrc;
+                page.PreparedCrc = null;
                 if (coalesce)
                 {
                     checksummed.WriteFinalPadded(page.Array, page.Offset);
@@ -330,8 +354,10 @@ namespace LiteDB.Engine
 
                 // Publish only after the bytes are written to the stream.
                 // The callback can make the position visible to readers.
+                part = Diag.Now();
                 readable = _cache.MoveToReadable(page);
                 written?.Invoke(pageID, readable.Position);
+                Diag.Add(Diag.P.Publish, part);
 
                 transactionAnchored = true;
                 count++;

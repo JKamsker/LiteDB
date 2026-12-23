@@ -42,7 +42,7 @@ namespace LiteDB.Engine
         internal void Written(Stream stream, long bytes)
         {
 #if NET8_0_OR_GREATER
-            if (_disabled || _start == null || stream.GetType() != typeof(FileStream)) return;
+            if (Diag.NoHint || _disabled || _start == null || stream.GetType() != typeof(FileStream)) return;
             _pending += bytes;
             if (_pending < Interval) return;
             _pending = 0;

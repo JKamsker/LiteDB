@@ -116,6 +116,7 @@ namespace LiteDB.Engine
                 throw new IOException("Cannot modify read-only storage without a caller-supplied writable log stream.");
 
             if (write) _monitor.EnsureWriteAllowed();
+            var t = Diag.Now();
             var transaction = _monitor.GetTransaction(true, false, out var isNew);
 
             try
@@ -126,6 +127,7 @@ namespace LiteDB.Engine
                 if (isNew)
                     this.CommitAndReleaseTransaction(transaction);
 
+                Diag.Add(Diag.P.Auto, t);
                 return result;
             }
             catch(Exception ex)
@@ -216,7 +218,9 @@ namespace LiteDB.Engine
                 (_settings.CheckpointEachCommit ||
                  _disk.GetFileLength(FileOrigin.Log) > ((long)checkpointPages * PAGE_SIZE)))
             {
+                var t = Diag.Now();
                 _walIndex.TryAutoCheckpoint();
+                Diag.Add(Diag.P.Checkpoint, t);
             }
         }
 

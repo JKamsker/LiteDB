@@ -134,7 +134,9 @@ namespace LiteDB.Engine
             }
 
             // to get page position, enter _index in read mode
+            var t = Diag.Now();
             _indexLock.TryEnterReadLock(-1);
+            Diag.Add(Diag.P.ReadIndexWait, t);
 
             try
             {
@@ -184,7 +186,10 @@ namespace LiteDB.Engine
         {
             int visible;
             // must lock commit operation to update WAL-Index (memory only operation)
+            var t = Diag.Now();
             _indexLock.TryEnterWriteLock(-1);
+            Diag.Add(Diag.P.ConfirmWait, t);
+            t = Diag.Now();
 
             try
             {
@@ -215,6 +220,7 @@ namespace LiteDB.Engine
             finally
             {
                 _indexLock.ExitWriteLock();
+                Diag.Add(Diag.P.ConfirmHeld, t);
             }
             // A grouped writer has only appended the confirmation here. Its
             // publication is deferred until TransactionService has waited for the
