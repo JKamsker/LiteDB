@@ -25,6 +25,7 @@ namespace LiteDB.Engine
         internal static readonly bool NoReserve = _switches.Contains("noreserve");
         internal static readonly bool PreCrc = _switches.Contains("precrc");
         internal static readonly bool BatchVerify = _switches.Contains("batchverify");
+        internal static readonly bool OnePass = _switches.Contains("onepass");
         internal static readonly bool OneWrite = _switches.Contains("onewrite");
 
         [ThreadStatic] private static long[] _local;

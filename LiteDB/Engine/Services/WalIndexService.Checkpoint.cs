@@ -236,6 +236,13 @@ namespace LiteDB.Engine
                 Diag.Add(Diag.P.CheckpointLocks, t);
                 // Admission may have passed before a failing WAL writer published its stop.
                 _disk.RequireNoWriteFailure();
+                // Another committer's checkpoint emptied the WAL while this one waited.
+                if (Diag.OnePass && rationed && _disk.GetFileLength(FileOrigin.Log) == 0)
+                {
+                    if (exclusive) _backoff.Reset();
+                    outcome = "nothing:empty";
+                    return 0;
+                }
                 var live = this.LiveVersions(shared);
                 var target = live.Length == 0 ? _currentReadVersion : live[0];
                 var reclaim = exclusive && live.Length == 0;
@@ -257,7 +264,7 @@ namespace LiteDB.Engine
                 // shared leases survive it. Only a reclaiming checkpoint ends the
                 // back-off; otherwise an unclaimed commit skips partial work, which
                 // starts with a full WAL validation.
-                if (reclaim) _backoff.Reset();
+                if (reclaim) { if (!Diag.OnePass) _backoff.Reset(); }
                 else if (!wait) { outcome = "refused:" + why; return 0; }
 #if DEBUG || TESTING
                 if (!reclaim) Reachability.Sometimes("maintenance:checkpoint-during-active-readers");
@@ -340,6 +347,7 @@ namespace LiteDB.Engine
                     _currentReadVersion = 0;
                     _backfillVersion = 0;
                     outcome = "truncated";
+                    if (Diag.OnePass) _backoff.Reset();
                 }
                 return pages.Count;
             }
