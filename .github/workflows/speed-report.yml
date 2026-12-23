@@ -6,29 +6,42 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: v6/wip-perf-s11-diag, path: artifacts_temp/after }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
       - shell: bash
         run: |
-          set -x
-          lsblk; findmnt -no SOURCE,FSTYPE,OPTIONS -T /tmp; uname -r; df -T /tmp /mnt
-          stats() { awk '{print $3, $10*512/1000000}' /proc/diskstats | grep -v loop | tr '\n' ' '; echo; }
-          sync; stats
-          for i in 1 2 3; do dd if=/dev/zero of=/tmp/probe.bin bs=8256 count=60000 conv=fsync; stats; rm /tmp/probe.bin; done
-          sync; sleep 3; stats
-          # The shape of the log between two checkpoints: 8 MB, sync, truncate, again.
-          python3 - <<'PY'
-          import os,time
-          def written():
-              return {l.split()[2]: int(l.split()[9])*512/1e6 for l in open('/proc/diskstats') if 'loop' not in l}
-          for name,reserve in (('plain',False),('fallocate',True)):
-              f=os.open('/tmp/log.bin',os.O_RDWR|os.O_CREAT)
-              a=written(); t=time.time(); total=0
-              block=os.urandom(8256)
-              for cycle in range(200):
-                  for i in range(1000):
-                      os.pwrite(f,block,i*8256); total+=8256
-                  os.fsync(f); os.ftruncate(f,0)
-              b=written(); print(name,'logical MB',total/1e6,'device MB',{k:round(b[k]-a[k]) for k in b if b[k]-a[k]>1},'seconds',round(time.time()-t,2))
-              os.close(f)
+          dotnet build tools/Ab5021Benchmarks/Speed/V6/SpeedV6.csproj -c Release -f net10.0 -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo -clp:ErrorsOnly "-p:CandidateRoot=$PWD/artifacts_temp/after/" -o artifacts_temp/programs/after
+          dotnet build tools/Ab5021Benchmarks/Speed/V5/SpeedV5.csproj -c Release -f net10.0 --nologo -clp:ErrorsOnly -o artifacts_temp/programs/v5
+      - shell: bash
+        run: |
+          cat > /tmp/sum.py <<'PY'
+          import re,sys,collections
+          ino=collections.Counter(); n=collections.Counter(); rq=collections.Counter(); rqn=collections.Counter()
+          for l in open(sys.argv[1],errors='replace'):
+              m=re.search(r'ext4_writepages_result: dev \S+ ino (\d+) ret \S+ pages_written (\d+)',l)
+              if m: ino[m[1]]+=int(m[2])*4096/1e6; n[m[1]]+=1
+              m=re.search(r'^\s*(.+?)-\d+\s.*block_rq_issue: \S+ (\S+) (\d+) \(.*?\) (\d+) \+ (\d+)',l)
+              if m:
+                  k=(m[1][:12],m[2]); rq[k]+=int(m[5])*512/1e6; rqn[k]+=1
+          print(' writepages MB by inode',[(k,round(v,1),n[k]) for k,v in ino.most_common(8)])
+          print(' requests MB by process and flags',[(k,round(v,1),rqn[k]) for k,v in rq.most_common(12)])
           PY
+          T=/sys/kernel/debug/tracing
+          sudo sh -c "echo 200000 > $T/buffer_size_kb; echo 1 > $T/events/ext4/ext4_writepages_result/enable; echo 1 > $T/events/block/block_rq_issue/enable"
+          export DOTNET_TieredCompilation=0
+          for v in "" nohint noreserve nohint,noreserve onewrite v5; do
+            sync; sleep 2
+            sudo sh -c "echo > $T/trace"
+            ( sleep 3; for i in 1 2 3; do ls -lis /tmp/litedb-speed-*/ ; sleep 0.3; done ) > /tmp/ls.txt 2>&1 &
+            if [ "$v" = v5 ]; then p=v5/SpeedV5.dll; else p=after/SpeedV6.dll; fi
+            LITEDB_DIAG=$v dotnet artifacts_temp/programs/$p --workload insert_1_collection --callers 1 --style threads --out /tmp/out.json
+            sudo cat $T/trace > /tmp/trace.txt
+            echo "=== '$v'"; python3 -c "import json;r=json.load(open('/tmp/out.json'))['result'];print(' inserts',r['throughput']['succeeded'],'device MB',r['diskMegabytes'])"
+            python3 /tmp/sum.py /tmp/trace.txt; cat /tmp/ls.txt; wc -l /tmp/trace.txt
+            grep -m3 writepages_result /tmp/trace.txt; grep block_rq_issue /tmp/trace.txt | sed -n '2000,2012p'
+          done
