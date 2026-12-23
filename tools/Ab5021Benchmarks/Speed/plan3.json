@@ -1,0 +1,15 @@
+{
+  "rounds": 6,
+  "base": "switches_off",
+  "cells": [["insert_1_collection", 1], ["insert_1_collection", 16], ["insert_16_collections", 16]],
+  "variants": {
+    "v5": {"program": "v5"},
+    "switches_off": {"program": "after"},
+    "timers": {"program": "after", "diag": "timers"},
+    "timers_one_pass": {"program": "after", "diag": "timers,onepass"},
+    "one_pass": {"program": "after", "diag": "onepass"},
+    "all_three": {"program": "after", "diag": "onepass,batchverify,onewrite"},
+    "durable": {"program": "after", "durable": true},
+    "durable_one_pass": {"program": "after", "durable": true, "diag": "onepass"}
+  }
+}
