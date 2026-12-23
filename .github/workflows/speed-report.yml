@@ -1,110 +1,34 @@
 name: Speed report
-
-# Report-only timings by document size and API, and throughput by callers (tools/Ab5021Benchmarks/Speed/README.md).
-# Never a required check; no thresholds. The Phase 1 gate is benchmark-gate.yml and does not depend on this.
-
 on:
   workflow_dispatch:
-    inputs:
-      candidate_ref:
-        description: 'Optional library SHA/ref to measure (empty uses this branch); the harness always comes from the workflow ref'
-        required: false
-        type: string
-      baseline_ref:
-        description: 'Optional before SHA/ref (same repository as the candidate); adds same-job after/before columns'
-        required: false
-        type: string
-      candidate_repository:
-        description: 'Repository for candidate_ref and baseline_ref (empty uses this repository)'
-        required: false
-        type: string
-      plan:
-        description: 'Plan file next to split.py'
-        required: false
-        type: string
-        default: 'plan.json'
-
 permissions:
   contents: read
-
 jobs:
-  speed:
-    if: github.event_name == 'workflow_dispatch' || github.repository == 'JKamsker/LiteDB'
-    name: Split (${{ matrix.os }}, ${{ matrix.storage }}, ${{ matrix.framework }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-        storage: [disk, memory]
-        framework: [net8.0, net10.0]
-        exclude:
-          - { os: windows-2025, storage: memory }
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Check out harness
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Check out candidate library
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.candidate_repository || github.repository }}
-          ref: ${{ inputs.candidate_ref || github.sha }}
-          path: artifacts_temp/after
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Check out before library
-        if: inputs.baseline_ref != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.candidate_repository || github.repository }}
-          ref: ${{ inputs.baseline_ref }}
-          path: artifacts_temp/before
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
-      - name: Build production programs
-        shell: bash
+      - shell: bash
         run: |
-          set -euo pipefail
-          root=tools/Ab5021Benchmarks/Speed
-          common=(-c Release -f '${{ matrix.framework }}' -p:TestingEnabled=false -p:GitVersionEnabled=false --nologo)
-          echo "SPEED_SHA_HARNESS=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "SPEED_SHA_V5=5.0.21" >> "$GITHUB_ENV"
-          dotnet build "$root/V5/SpeedV5.csproj" "${common[@]}" -o artifacts_temp/programs/v5
-          for library in before after; do
-            if [ ! -d "artifacts_temp/$library" ]; then continue; fi
-            echo "SPEED_SHA_${library^^}=$(git -C "artifacts_temp/$library" rev-parse HEAD)" >> "$GITHUB_ENV"
-            # A project directory per library: the two builds must not share intermediate files.
-            mkdir -p "$root/V6-$library"
-            cp "$root/V6/SpeedV6.csproj" "$root/V6-$library/SpeedV6.csproj"
-            dotnet build "$root/V6-$library/SpeedV6.csproj" "${common[@]}" "-p:CandidateRoot=$GITHUB_WORKSPACE/artifacts_temp/$library/" -o "artifacts_temp/programs/$library"
-          done
-      - name: Measure
-        env:
-          SPLIT_NAME: ${{ matrix.os }} ${{ matrix.storage }} ${{ matrix.framework }}
-        run: python tools/Ab5021Benchmarks/Speed/split.py --programs artifacts_temp/programs --out artifacts_temp/speed --plan "tools/Ab5021Benchmarks/Speed/${{ inputs.plan }}" ${{ matrix.storage == 'memory' && '--memory' || '' }}
-        shell: bash
-      - name: Summary
-        if: always()
-        shell: bash
-        run: cat artifacts_temp/speed/report.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Preserve results and report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: split-${{ matrix.os }}-${{ matrix.storage }}-${{ matrix.framework }}
-          path: artifacts_temp/speed/
-          if-no-files-found: warn
-          retention-days: 30
+          set -x
+          lsblk; findmnt -no SOURCE,FSTYPE,OPTIONS -T /tmp; uname -r; df -T /tmp /mnt
+          stats() { awk '{print $3, $10*512/1000000}' /proc/diskstats | grep -v loop | tr '\n' ' '; echo; }
+          sync; stats
+          for i in 1 2 3; do dd if=/dev/zero of=/tmp/probe.bin bs=8256 count=60000 conv=fsync; stats; rm /tmp/probe.bin; done
+          sync; sleep 3; stats
+          # The shape of the log between two checkpoints: 8 MB, sync, truncate, again.
+          python3 - <<'PY'
+          import os,time
+          def written():
+              return {l.split()[2]: int(l.split()[9])*512/1e6 for l in open('/proc/diskstats') if 'loop' not in l}
+          for name,reserve in (('plain',False),('fallocate',True)):
+              f=os.open('/tmp/log.bin',os.O_RDWR|os.O_CREAT)
+              a=written(); t=time.time(); total=0
+              block=os.urandom(8256)
+              for cycle in range(200):
+                  for i in range(1000):
+                      os.pwrite(f,block,i*8256); total+=8256
+                  os.fsync(f); os.ftruncate(f,0)
+              b=written(); print(name,'logical MB',total/1e6,'device MB',{k:round(b[k]-a[k]) for k in b if b[k]-a[k]>1},'seconds',round(time.time()-t,2))
+              os.close(f)
+          PY
