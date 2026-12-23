@@ -1,0 +1,18 @@
+{
+  "rounds": 5,
+  "base": "switches_off",
+  "cells": [["insert_1_collection", 1], ["insert_1_collection", 16], ["insert_16_collections", 16]],
+  "variants": {
+    "v5": {"program": "v5"},
+    "parent": {"program": "before"},
+    "switches_off": {"program": "after"},
+    "timers": {"program": "after", "diag": "timers"},
+    "no_hint": {"program": "after", "diag": "nohint"},
+    "no_reserve": {"program": "after", "diag": "noreserve"},
+    "early_crc": {"program": "after", "diag": "precrc"},
+    "one_write": {"program": "after", "diag": "onewrite"},
+    "early_crc_one_write": {"program": "after", "diag": "precrc,onewrite"},
+    "two_syncs": {"program": "after", "syncs": 2},
+    "two_syncs_no_hint": {"program": "after", "syncs": 2, "diag": "nohint"}
+  }
+}

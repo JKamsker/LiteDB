@@ -73,8 +73,13 @@ internal static class Throughput
             var state = State(database);
             var run = new CallerRun(callers, (caller, sequence) =>
                 cols[caller % collections].Insert(Entity(caller * IdsPerCaller + sequence + 1)));
+            Diagnosis.Reset();
+            var written = Diagnosis.DiskWrittenMegabytes();
             run.Execute(pool, duration);
-            return Result(run, duration, state, Verify(cols, run), requireSuccess);
+            written = Diagnosis.DiskWrittenMegabytes() - written;
+            var parts = Diagnosis.Report();
+            var lastCheckpoint = Diagnosis.Milliseconds(() => database.Checkpoint());
+            return new { throughput = Result(run, duration, state, Verify(cols, run), requireSuccess), parts, diskMegabytes = written, lastCheckpointMs = lastCheckpoint };
         }
     }
 

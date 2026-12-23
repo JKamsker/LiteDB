@@ -151,6 +151,7 @@ internal static class Program
 
     private static ConnectionString Connection(string path, bool durable, bool oneSync = false)
     {
+        var syncs = Environment.GetEnvironmentVariable("SPEED_SYNCS");
         var connection = new ConnectionString
         {
             Filename = path, Connection = ConnectionType.Direct,
@@ -159,6 +160,11 @@ internal static class Program
 #if DEV
         // docs/v6-decisions.md D-12: compare v6 non-durable with 5.0.21.
         connection.DurableCommits = durable;
+        if (syncs != null)
+        {
+            connection.CheckpointSyncs = int.Parse(syncs);
+            connection.CheckpointSyncsExperimental = true;
+        }
         if (oneSync)
         {
             // Diagnosis only: this mode can lose data after a power failure (docs/checkpoint-modes.md).
@@ -166,7 +172,7 @@ internal static class Program
             connection.CheckpointSyncsExperimental = true;
         }
 #else
-        Check.That(!durable && !oneSync, "5.0.21 has no durable commits and no checkpoint modes");
+        Check.That(syncs == null && !durable && !oneSync, "5.0.21 has no durable commits and no checkpoint modes");
 #endif
         return connection;
     }

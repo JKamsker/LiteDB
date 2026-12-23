@@ -18,18 +18,11 @@ on:
         description: 'Repository for candidate_ref and baseline_ref (empty uses this repository)'
         required: false
         type: string
-      sets:
-        description: 'JSON list of the sets to run'
+      plan:
+        description: 'Plan file next to split.py'
         required: false
         type: string
-        default: '["small","medium","heavy","lookup","commit","fields","reads","inserts","inserts_durable","scaling","commit_memory","writers_memory"]'
-      filter:
-        description: 'Optional regex over scenario names; the other scenarios still run, unreported'
-        required: false
-        type: string
-  # Bootstrap dispatch on the fork without installing this workflow on its default branch.
-  push:
-    branches: ['v6/wip-perf-speed*']
+        default: 'plan.json'
 
 permissions:
   contents: read
@@ -37,18 +30,17 @@ permissions:
 jobs:
   speed:
     if: github.event_name == 'workflow_dispatch' || github.repository == 'JKamsker/LiteDB'
-    name: Speed (${{ matrix.set }}, ${{ matrix.os }}, ${{ matrix.framework }})
+    name: Split (${{ matrix.os }}, ${{ matrix.storage }}, ${{ matrix.framework }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        set: ${{ fromJson(inputs.sets || '["small","medium","heavy","lookup","commit","fields","reads","inserts","inserts_durable","scaling","commit_memory","writers_memory"]') }}
         os: [ubuntu-24.04, windows-2025]
+        storage: [disk, memory]
         framework: [net8.0, net10.0]
-        exclude:  # no RAM disk there
-          - { set: commit_memory, os: windows-2025 }
-          - { set: writers_memory, os: windows-2025 }
+        exclude:
+          - { os: windows-2025, storage: memory }
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
@@ -82,8 +74,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - name: Validate the report script
-        run: python -m unittest discover -s .github/scripts -p test_speed_report.py
       - name: Build production programs
         shell: bash
         run: |
@@ -103,19 +93,18 @@ jobs:
           done
       - name: Measure
         env:
-          SPEED_FILTER: ${{ inputs.filter }}
-        run: python tools/Ab5021Benchmarks/Speed/run.py --set '${{ matrix.set }}' --programs artifacts_temp/programs --out artifacts_temp/speed "--filter=$SPEED_FILTER"
+          SPLIT_NAME: ${{ matrix.os }} ${{ matrix.storage }} ${{ matrix.framework }}
+        run: python tools/Ab5021Benchmarks/Speed/split.py --programs artifacts_temp/programs --out artifacts_temp/speed --plan "tools/Ab5021Benchmarks/Speed/${{ inputs.plan }}" ${{ matrix.storage == 'memory' && '--memory' || '' }}
         shell: bash
-      - name: Report
+      - name: Summary
+        if: always()
         shell: bash
-        run: |
-          python tools/Ab5021Benchmarks/Speed/report.py artifacts_temp/speed
-          cat artifacts_temp/speed/report.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat artifacts_temp/speed/report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve results and report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: speed-${{ matrix.set }}-${{ matrix.os }}-${{ matrix.framework }}
+          name: split-${{ matrix.os }}-${{ matrix.storage }}-${{ matrix.framework }}
           path: artifacts_temp/speed/
           if-no-files-found: warn
           retention-days: 30
