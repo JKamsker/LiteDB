@@ -1,0 +1,33 @@
+name: tmp 3187 platform
+on:
+  push:
+    branches: ['tmp/hosted-review-fixes-storage']
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x\n10.0.x" }
+      - run: dotnet build LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true -v q -nologo
+      - run: |
+          sw_vers
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 --no-build -p:TestingEnabled=true --settings tests.runsettings --logger "console;verbosity=detailed" --filter "FullyQualifiedName~MacReadOnlyVolume|FullyQualifiedName~ReplacedFile|FullyQualifiedName~AdmissionGate|FullyQualifiedName~DirectHostReadOnly|FullyQualifiedName~DirectHostAdmission|FullyQualifiedName~UnsafeShared|FullyQualifiedName~MacFatAdmission"
+      # Without the rule that a probe on the data file finds nobody to exclude.
+      - if: always()
+        run: |
+          sed -i '' 's/if (OnlyReaders) return false;//' LiteDB/Client/Shared/DatabaseFileLock.cs
+          git diff --stat
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true --settings tests.runsettings --logger "console;verbosity=normal" --filter "FullyQualifiedName~MacReadOnlyVolume|FullyQualifiedName~Read_only_file_and_directory" && exit 1 || true
+          git checkout LiteDB
+      # The same test with the old rule: only missing write bits count.
+      - if: always()
+        run: |
+          sed -i '' 's/ || DatabaseVolumePolicy.DarwinReadOnly(handle);/;/' LiteDB/Client/Shared/DatabaseLockFile.cs
+          git diff --stat
+          dotnet test LiteDB.Tests/LiteDB.Tests.csproj -c Release -f net8.0 -p:TestingEnabled=true --settings tests.runsettings --logger "console;verbosity=normal" --filter "FullyQualifiedName~MacReadOnlyVolume" && exit 1 || true
