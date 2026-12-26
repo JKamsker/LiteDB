@@ -31,15 +31,19 @@ namespace LiteDB.Tests.Engine
             errors.Any().Should().Be(outdatedIndex || damagedIndex);
         }
 
-        [Fact]
-        public void Damaged_vector_slot_prevents_stale_references_from_hiding_documents()
+        [Theory]
+        [InlineData((byte)PageType.VectorIndex, PAGE_SIZE)]
+        [InlineData((byte)PageType.VectorIndex, 1)]
+        [InlineData((byte)PageType.VectorIndex, 172)] // length field fits, external pointer does not
+        [InlineData((byte)PageType.Index, 1)]
+        public void Damaged_index_slot_prevents_stale_references_from_hiding_documents(byte type, int length)
         {
             ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
 
             // Keep the earlier stale references readable and the page checksum valid.
             var bytes = File.ReadAllBytes(Filename);
-            var page = new BufferSlice(bytes, (int)PagesOf(PageType.VectorIndex).Last() * PAGE_SIZE, PAGE_SIZE);
-            page.Write((ushort)PAGE_SIZE, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
+            var page = new BufferSlice(bytes, (int)PagesOf((PageType)type).Last() * PAGE_SIZE, PAGE_SIZE);
+            page.Write((ushort)length, BasePage.CalcLengthAddr(page.ReadByte(BasePage.P_HIGHEST_INDEX)));
             PageChecksum.Write(page);
             File.WriteAllBytes(Filename, bytes);
 
@@ -51,11 +55,30 @@ namespace LiteDB.Tests.Engine
                 {
                     documents.Single(x => x["_id"] == id).Equals(Sized(id, External * sizeof(float))).Should().BeTrue();
                 }
-                errors.Should().ContainSingle(x => x.Message.Contains("Invalid footer ref position"));
+                errors.Should().ContainSingle(x => x.Message.Contains("entries of the page could not be read"));
                 errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
             }
 
             File.ReadAllBytes(Filename).Should().Equal(bytes);
+        }
+
+        [Fact]
+        public void Collection_checksum_failure_after_open_prevents_stale_references_from_hiding_documents()
+        {
+            ReplaceTwoVectors(External * sizeof(float), outdatedIndex: true);
+            var bytes = File.ReadAllBytes(Filename);
+            var collection = PagesOf(PageType.Collection).Single();
+            var errors = new System.Collections.Generic.List<FileReaderError>();
+            using var stream = new MemoryStream(bytes);
+            using var log = new MemoryStream();
+            using var reader = new FileReaderV8(new EngineSettings { DataStream = stream, LogStream = log }, errors);
+            reader.Open();
+            bytes[collection * PAGE_SIZE + PAGE_SIZE / 2] ^= 0xff;
+
+            reader.GetDocuments("rows").Select(x => x["_id"].AsInt32).Should().BeEquivalentTo(
+                new[] { 1, 4, 5, 100, 101, 102, 103, 104, 105 });
+            errors.Should().Contain(x => x.PageID == collection && x.Message.ToLowerInvariant().Contains("checksum"));
+            errors.Should().ContainSingle(x => x.Message.Contains("were recovered from data blocks without a clear owner"));
         }
 
         [Fact]
